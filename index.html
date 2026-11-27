@@ -1,0 +1,164 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JARVIS</title>
+<style>html,body{margin:0;height:100%;background:#020a12;overflow:hidden;font-family:system-ui,sans-serif}#ui{position:fixed;left:0;right:0;bottom:28px;text-align:center;z-index:5;color:#7fe3ff}#enter{font:600 20px monospace;letter-spacing:3px;color:#7fe3ff;background:rgba(10,50,80,.6);border:2px solid #38c8ff;border-radius:12px;padding:16px 34px}#note{margin-top:10px;font:13px monospace;opacity:.8}</style></head><body>
+<div id="ui"><button id="enter">ENTER JARVIS</button><div id="note">Loading…</div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const qs=new URLSearchParams(location.search);
+if(qs.get('backend'))localStorage.setItem('jarvis_backend',qs.get('backend'));
+const CFG={backend:localStorage.getItem('jarvis_backend')||''};
+const note=document.getElementById('note'),enterBtn=document.getElementById('enter');
+if(!window.THREE){note.textContent='Could not load Three.js (check connection).';throw 0}
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,.05,50);camera.position.set(0,1.4,2);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+let mode='preview';
+let AC=null;function beep(f=880,d=.07,v=.05){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=f;g.gain.value=v;g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+d);o.connect(g);g.connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(_){}}
+function haptic(k){try{const a=k&&k.userData.src&&k.userData.src.gamepad&&k.userData.src.gamepad.hapticActuators;a&&a[0]&&a[0].pulse(.5,40)}catch(_){}}
+
+/* ---------- ARC REACTOR ---------- */
+const reactor=new THREE.Group();scene.add(reactor);
+const add=(m,g=reactor)=>{g.add(m);return m};
+const BL=0x38c8ff,add_=THREE.AdditiveBlending;
+const core=add(new THREE.Mesh(new THREE.SphereGeometry(.1,32,24),new THREE.MeshBasicMaterial({color:0xcff6ff})));
+const gc=document.createElement('canvas');gc.width=gc.height=128;const gx=gc.getContext('2d'),gr=gx.createRadialGradient(64,64,0,64,64,64);
+gr.addColorStop(0,'rgba(180,240,255,1)');gr.addColorStop(.3,'rgba(56,200,255,.5)');gr.addColorStop(1,'rgba(0,80,160,0)');gx.fillStyle=gr;gx.fillRect(0,0,128,128);
+const glow=add(new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(gc),blending:add_,transparent:true,depthWrite:false})));glow.scale.setScalar(.8);
+const casing=add(new THREE.Mesh(new THREE.TorusGeometry(.17,.028,16,48),new THREE.MeshStandardMaterial({color:0x889aa8,metalness:1,roughness:.25})));
+const lamp=add(new THREE.PointLight(BL,1.4,3));scene.add(new THREE.AmbientLight(0x6688aa,.5));
+const rings=[];
+[[.24,.008,8,64,1],[.31,.012,6,10,-1],[.4,.006,6,90,.6],[.5,.004,4,48,-.4]].forEach(([r,t,rs,ts,sp],i)=>{
+ const m=add(new THREE.Mesh(new THREE.TorusGeometry(r,t,rs,ts),new THREE.MeshBasicMaterial({color:BL,transparent:true,opacity:.8-i*.12,blending:add_,depthWrite:false})));
+ m.userData.sp=sp;m.rotation.set(i*.6,i*.9,0);rings.push(m)});
+const tp=[];for(let i=0;i<120;i++){const a=i/120*Math.PI*2,r=.62;tp.push(Math.cos(a)*r,Math.sin(a)*r,0,Math.cos(a)*(r+(i%5?.025:.06)),Math.sin(a)*(r+(i%5?.025:.06)),0)}
+const tg=new THREE.BufferGeometry();tg.setAttribute('position',new THREE.Float32BufferAttribute(tp,3));
+const ticks=add(new THREE.LineSegments(tg,new THREE.LineBasicMaterial({color:BL,transparent:true,opacity:.7,blending:add_})));ticks.rotation.x=1.2;
+const N=500,pp=new Float32Array(N*3);for(let i=0;i<N;i++){const r=.3+Math.random()*.7,a=Math.random()*6.283,b=Math.acos(2*Math.random()-1);pp.set([r*Math.sin(b)*Math.cos(a),r*Math.cos(b),r*Math.sin(b)*Math.sin(a)],i*3)}
+const pg=new THREE.BufferGeometry();pg.setAttribute('position',new THREE.BufferAttribute(pp,3));
+const parts=add(new THREE.Points(pg,new THREE.PointsMaterial({color:0x58c8ff,size:.008,transparent:true,opacity:.8,blending:add_,depthWrite:false})));
+const hit=add(new THREE.Mesh(new THREE.SphereGeometry(.35),new THREE.MeshBasicMaterial({visible:false})));
+const gm=()=>new THREE.MeshBasicMaterial({color:BL,transparent:true,opacity:.6,side:2,blending:add_,depthWrite:false});
+const base=add(new THREE.Mesh(new THREE.RingGeometry(.35,.37,64),gm()));base.rotation.x=-Math.PI/2;base.position.y=-.55;
+const pulse=add(new THREE.Mesh(new THREE.RingGeometry(.35,.36,64),gm()));pulse.rotation.x=-Math.PI/2;pulse.position.y=-.55;
+
+/* ---------- HOLO PANEL (canvas texture) ---------- */
+const TABS=['JARVIS CORE','AI CHAT','SYSTEM STATUS','GAME ASSISTANT','MIXED REALITY','SETTINGS'];
+const ui={tab:0,min:false,scale:1,lines:[],listen:false,speak:false,wake:false,rate:.95,hideR:false};
+const cv=document.createElement('canvas');cv.width=1024;cv.height=640;const c=cv.getContext('2d');
+const tex=new THREE.CanvasTexture(cv),btns=[];
+const panel=new THREE.Group(),pmesh=new THREE.Mesh(new THREE.PlaneGeometry(.8,.5),new THREE.MeshBasicMaterial({map:tex,transparent:true,side:THREE.DoubleSide}));
+panel.add(pmesh);scene.add(panel);pmesh.position.y=-.25;
+function rr(x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath()}
+function btn(x,y,w,h,l,fn,on){btns.push({x,y,w,h,fn});const hv=ui.hk===x+','+y;c.fillStyle=on?'rgba(56,200,255,.45)':hv?'rgba(90,200,255,.55)':'rgba(20,90,140,.45)';rr(x,y,w,h,10);c.fill();c.strokeStyle=hv?'#ffffff':'#38c8ff';c.lineWidth=hv?4:2;c.stroke();c.fillStyle='#e8faff';c.font='bold 22px monospace';c.textAlign='center';c.textBaseline='middle';c.fillText(l,x+w/2,y+h/2+1)}
+function txt(s,x,y,w,lh,max,col){c.fillStyle=col||'#bdefff';c.font='22px monospace';c.textAlign='left';c.textBaseline='top';let line='',n=0;
+ for(const wd of s.split(' ')){const t=line?line+' '+wd:wd;if(c.measureText(t).width>w){c.fillText(line,x,y+n*lh);n++;line=wd;if(n>=max)return n}else line=t}
+ if(line&&n<max){c.fillText(line,x,y+n*lh);n++}return n}
+function draw(){btns.length=0;c.clearRect(0,0,1024,640);const h=ui.min?56:640;
+ c.fillStyle='rgba(3,18,32,.84)';rr(0,0,1024,h,24);c.fill();c.strokeStyle='#38c8ff';c.lineWidth=3;rr(2,2,1020,h-4,24);c.stroke();
+ c.fillStyle='#7fe3ff';c.font='bold 26px monospace';c.textAlign='left';c.textBaseline='middle';c.fillText('J.A.R.V.I.S // '+TABS[ui.tab],24,28);
+ btn(690,8,68,40,'A-',()=>size(-.15));btn(764,8,68,40,'A+',()=>size(.15));btn(838,8,68,40,ui.min?'[]':'_',toggleMin);btn(912,8,68,40,'X',()=>{panel.visible=false});
+ if(ui.min){tex.needsUpdate=true;return}
+ const SH=['CORE','CHAT','STATUS','GAME','MR','SETTINGS'];TABS.forEach((t,i)=>btn(16,76+i*84,230,72,SH[i],()=>{ui.tab=i;draw()},i===ui.tab));
+ const X=270,W=730;const T=ui.tab;
+ if(T===0){txt(ui.speak?'SPEAKING':ui.listen?'LISTENING':'ONLINE - AWAITING INSTRUCTION',X,90,W,30,2,'#7fe3ff');
+  txt('All systems nominal. Touch the arc reactor to show or hide this console. Pinch the title bar to move me.',X,150,W,30,4);
+  btn(X,300,340,80,ui.listen?'MIC OFF':'LISTEN',listen,ui.listen);btn(X+370,300,340,80,'STOP SPEAKING',stopSpeech,ui.speak);
+  btn(X,410,340,80,'GREETING',()=>say(greet()));btn(X+370,410,340,80,'RECENTRE',()=>recenter(true))}
+ if(T===1){const L=ui.lines.slice(-6);let y=80;for(const[w,t]of L){y+=txt(w+': '+t,X,y,W,26,3,w==='YOU'?'#ffffff':'#7fe3ff')*26+8}
+  btn(X,540,230,64,ui.listen?'MIC OFF':'LISTEN',listen,ui.listen);btn(X+250,540,230,64,'STOP',stopSpeech);btn(X+500,540,230,64,'CLEAR',()=>{ui.lines=[];hist.length=0;draw()})}
+ if(T===2){const s=renderer.xr.getSession(),hand=s&&[...s.inputSources].some(i=>i.hand);const d=new Date();
+  [['Time',d.toLocaleTimeString()],['Mode',mode],['Hand tracking',hand?'ACTIVE':'not detected'],['Frame rate',fps+' fps'],['Battery',batt],['AI backend',CFG.backend?'configured':'not set'],['Speech input',(window.SpeechRecognition||window.webkitSpeechRecognition)?'available':'unavailable']]
+  .forEach(([k,v],i)=>{c.fillStyle='#7fe3ff';c.font='24px monospace';c.textAlign='left';c.fillText(k.toUpperCase(),X,100+i*62);c.fillStyle='#fff';c.fillText(v,X+290,100+i*62)})}
+ if(T===3){txt('A normal Quest app cannot draw over other VR games. What Meta supports is multitasking with 2D windows: open this page in Quest Browser and keep it beside your game. Ask me for help below.',X,80,W,28,5);
+  ['Give me a quick tip to improve my aim in VR games.','How do I reduce VR motion sickness?','Suggest a good VR game to try next.'].forEach((q,i)=>btn(X,300+i*90,W,76,['AIM TIPS','MOTION COMFORT','GAME IDEAS'][i],()=>{ui.tab=1;draw();ask(q)}))}
+ if(T===4){txt('Passthrough: '+(mode==='ar'?'ACTIVE (real room visible)':'UNAVAILABLE - not in an immersive-ar session. Not simulated.'),X,80,W,30,3,mode==='ar'?'#7fe3ff':'#ffb070');
+  btn(X,230,340,80,'RECENTRE',()=>recenter(true));btn(X+370,230,340,80,ui.hideR?'SHOW REACTOR':'HIDE REACTOR',()=>{ui.hideR=!ui.hideR;reactor.visible=!ui.hideR;draw()});
+  btn(X,330,W,76,'FOLLOW ME: '+(ui.follow?'ON':'OFF'),()=>{ui.follow=!ui.follow;draw()},ui.follow);txt('Pinch to select. Grab the title bar to move, A-/A+ to resize.',X,440,W,28,3)}
+ if(T===5){txt('AI backend: '+(CFG.backend?CFG.backend.replace(/^https?:\/\//,'').slice(0,40):'not set. Open the page with ?backend=YOUR_URL once to save it.'),X,80,W,28,3);
+  txt('Voice speed: '+ui.rate.toFixed(2),X,190,300,28,1);btn(X+330,176,100,56,'-',()=>{ui.rate=Math.max(.6,ui.rate-.05);draw()});btn(X+450,176,100,56,'+',()=>{ui.rate=Math.min(1.3,ui.rate+.05);draw()});
+  btn(X,270,W,76,'WAKE WORD "HEY JARVIS": '+(ui.wake?'ON':'OFF'),()=>{ui.wake=!ui.wake;draw()},ui.wake);
+  txt('Wake word works only while this page is open and the mic is on.',X,370,W,28,2)}
+ tex.needsUpdate=true}
+function size(d){ui.scale=Math.min(2,Math.max(.5,ui.scale+d));panel.scale.setScalar(ui.scale)}
+function toggleMin(){ui.min=!ui.min;const s=56/640;pmesh.scale.y=ui.min?s:1;pmesh.position.y=-.25*(ui.min?s:1);tex.repeat.y=ui.min?s:1;tex.offset.y=ui.min?1-s:0;draw()}
+
+/* ---------- VOICE + AI ---------- */
+const hist=[];let batt='n/a',fps=0;
+if(navigator.getBattery)navigator.getBattery().then(b=>batt=Math.round(b.level*100)+'%').catch(()=>{});
+const greet=()=>{const h=new Date().getHours();return(h<12?'Good morning':h<18?'Good afternoon':'Good evening')+'. How may I assist you?'};
+function addL(w,t){ui.lines.push([w,t]);if(ui.lines.length>40)ui.lines.shift();draw()}
+function pickVoice(){const v=speechSynthesis.getVoices();return v.find(x=>/en-GB/i.test(x.lang)&&/male|daniel|oliver|arthur|google uk/i.test(x.name)&&!/female/i.test(x.name))||v.find(x=>/en[-_]GB/i.test(x.lang))||v.find(x=>/^en/i.test(x.lang))}
+function speak(t){if(!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t),v=pickVoice();if(v)u.voice=v;u.lang='en-GB';u.rate=ui.rate;u.pitch=.85;
+ u.onstart=()=>{ui.speak=true;draw()};u.onend=u.onerror=()=>{ui.speak=false;draw()};speechSynthesis.speak(u)}
+function stopSpeech(){if(window.speechSynthesis)speechSynthesis.cancel();ui.speak=false;draw()}
+function say(t){addL('JARVIS',t);speak(t)}
+function local(q){const l=q.toLowerCase(),d=new Date();
+ if(/\btime\b/.test(l))return'It is currently '+d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+'.';
+ if(/\b(date|day|today)\b/.test(l))return'Today is '+d.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})+'.';
+ if(/^(hello|hi|hey)\b/.test(l))return greet();return null}
+async function ask(q){addL('YOU',q);hist.push({role:'user',content:q});let r=local(q);
+ if(r===null){if(CFG.backend){try{const x=await fetch(CFG.backend,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:hist.slice(-20)})});r=(await x.json()).reply||'I received an empty reply.'}catch(e){r='I cannot reach my backend at the moment.'}}
+  else r='My AI link is not configured yet. Open this page with a backend address in the URL, and I shall be far more useful.'}
+ hist.push({role:'assistant',content:r});say(r)}
+let rec=null,want=false,awake=0;
+function listen(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){say('Speech recognition is not available in this browser, I am afraid.');return}
+ if(want){want=false;try{rec.stop()}catch(_){}ui.listen=false;draw();return}
+ want=true;ui.listen=true;rec=new SR();rec.lang='en-GB';rec.continuous=true;rec.interimResults=false;
+ rec.onresult=e=>handle(e.results[e.results.length-1][0].transcript.trim());
+ rec.onend=()=>{if(want)try{rec.start()}catch(_){}};
+ rec.onerror=ev=>{if(/not-allowed|service-not-allowed/.test(ev.error)){want=false;ui.listen=false;say('Microphone access was denied.')}};
+ try{rec.start()}catch(_){}draw()}
+function handle(t){const l=t.toLowerCase();
+ if(ui.speak){if(/\b(stop|quiet|enough)\b/.test(l))stopSpeech();return}
+ if(ui.wake){if(/jarvis/.test(l)){awake=Date.now();t=t.replace(/.*jarvis[,.!]?\s*/i,'');if(!t){say(greet());return}}else if(Date.now()-awake>20000)return;else awake=Date.now()}
+ ask(t)}
+
+/* ---------- INTERACTION ---------- */
+const ray=new THREE.Raycaster(),tm=new THREE.Matrix4();let grab=null;
+function pick(r,ctrl){
+ if(panel.visible){const h=r.intersectObject(pmesh)[0];if(h){const cx=h.uv.x*1024,cy=(1-(tex.offset.y+tex.repeat.y*h.uv.y))*640;
+  for(const b of btns)if(cx>=b.x&&cx<=b.x+b.w&&cy>=b.y&&cy<=b.y+b.h){beep(1100);haptic(ctrl);b.fn();return}
+  if(cy<56&&ctrl&&!grab){grab=ctrl;ctrl.attach(panel)}return}}
+ if(r.intersectObject(hit)[0]){beep(520);haptic(ctrl);panel.visible=!panel.visible}}
+const ctrls=[0,1].map(i=>{const k=renderer.xr.getController(i);scene.add(k);
+ k.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(0,0,-1.2)]),new THREE.LineBasicMaterial({color:BL,transparent:true,opacity:.6})));
+ k.addEventListener('selectstart',e=>{k.userData.src=e.data;tm.identity().extractRotation(k.matrixWorld);ray.ray.origin.setFromMatrixPosition(k.matrixWorld);ray.ray.direction.set(0,0,-1).applyMatrix4(tm);pick(ray,k)});
+ k.addEventListener('selectend',()=>{if(grab===k){scene.attach(panel);grab=null}});
+ k.addEventListener('squeezestart',()=>{panel.visible=!panel.visible});return k});
+const hands=[0,1].map(i=>{const h=renderer.xr.getHand(i);scene.add(h);return h});
+const jm=new THREE.MeshBasicMaterial({color:0x7fe3ff}),jg=new THREE.SphereGeometry(.008,8,6);
+renderer.domElement.addEventListener('pointerdown',e=>{if(renderer.xr.isPresenting)return;
+ ray.setFromCamera(new THREE.Vector2(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1),camera);pick(ray,null)});
+
+const P=new THREE.Vector3(),D=new THREE.Vector3();let placed=false,frames=0;
+function recenter(force){if(grab)return;const cam=renderer.xr.isPresenting?renderer.xr.getCamera(camera):camera;camera.updateMatrixWorld();
+ cam.getWorldPosition(P);cam.getWorldDirection(D);D.y=0;D.normalize();const R=new THREE.Vector3().crossVectors(D,new THREE.Vector3(0,1,0));
+ reactor.position.copy(P).addScaledVector(D,1.7);reactor.position.y=Math.max(P.y-.25,.9);
+ panel.position.copy(P).addScaledVector(D,1.0).addScaledVector(R,-.5);panel.position.y=P.y+.1;panel.lookAt(P.x,panel.position.y,P.z);panel.visible=true}
+
+/* ---------- SESSION + LOOP ---------- */
+async function enter(){let s=null;const opt={optionalFeatures:['local-floor','hand-tracking']};
+ try{if(await navigator.xr.isSessionSupported('immersive-ar')){s=await navigator.xr.requestSession('immersive-ar',opt);mode='ar'}}catch(e){}
+ if(!s)try{s=await navigator.xr.requestSession('immersive-vr',opt);mode='vr';scene.background=new THREE.Color(0x020a12)}catch(e){note.textContent='Could not start an XR session: '+e.message;return}
+ s.addEventListener('end',()=>{mode='preview';scene.background=null;placed=false;document.getElementById('ui').style.display='block';draw()});
+ await renderer.xr.setSession(s);document.getElementById('ui').style.display='none';placed=false;frames=0;boot=0;beep(440,.2);
+ setTimeout(()=>say(greet()),600)}
+if(navigator.xr){navigator.xr.isSessionSupported('immersive-ar').then(a=>navigator.xr.isSessionSupported('immersive-vr').then(v=>{note.textContent=a?'Mixed reality (passthrough) ready':v?'VR only - passthrough unavailable here':'No XR support - desktop preview'}))}
+else note.textContent='WebXR unavailable - desktop preview';
+enterBtn.onclick=()=>navigator.xr?enter():say('Desktop preview only.');
+if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{};
+recenter();draw();
+let last=performance.now(),acc=0,fc=0,sec=0,boot=0;const R2=new THREE.Vector3(),T2=new THREE.Vector3(),UP=new THREE.Vector3(0,1,0);
+renderer.setAnimationLoop((now)=>{const dt=Math.min((now-last)/1000,.1);last=now;const t=now/1000;
+ fc++;sec+=dt;if(sec>=1){fps=fc;fc=0;sec=0;if(panel.visible&&!ui.min&&ui.tab===2)draw()}
+ if(renderer.xr.isPresenting&&!placed&&++frames>10){placed=true;recenter(true)}
+ boot=Math.min(1,boot+dt*.5);const e=1-Math.pow(1-boot,3),act=ui.speak?1:ui.listen?.4:0,sp=(1+act*2)*(1+(1-e)*8);reactor.scale.setScalar(Math.max(e,.01));panel.scale.setScalar(ui.scale*Math.max(e,.01));rings.forEach((r,i)=>{r.rotation.z+=dt*r.userData.sp*sp;r.rotation.x+=dt*.1*(i+1)*sp});ticks.rotation.z+=dt*.3*sp;parts.rotation.y+=dt*.08*sp;casing.rotation.z-=dt*.2;pulse.scale.setScalar(1+((t*.5)%1)*2.2);pulse.material.opacity=.5*(1-((t*.5)%1));
+ const amp=.06+act*.1*(.5+.5*Math.sin(t*13));core.scale.setScalar(1+Math.sin(t*2.2)*amp);glow.scale.setScalar(.8+act*.25+Math.sin(t*2.2)*amp);lamp.intensity=1.3+act*.8+Math.sin(t*2.2)*.3;
+ if(panel.visible&&renderer.xr.isPresenting){let hk='';for(const k of ctrls){if(grab===k)continue;tm.identity().extractRotation(k.matrixWorld);ray.ray.origin.setFromMatrixPosition(k.matrixWorld);ray.ray.direction.set(0,0,-1).applyMatrix4(tm);const h=ray.intersectObject(pmesh)[0];if(h){const cx=h.uv.x*1024,cy=(1-(tex.offset.y+tex.repeat.y*h.uv.y))*640;for(const b of btns)if(cx>=b.x&&cx<=b.x+b.w&&cy>=b.y&&cy<=b.y+b.h){hk=b.x+','+b.y;break}}}
+ if(hk!==ui.hk){ui.hk=hk;draw()}}
+ if(ui.follow&&!grab&&renderer.xr.isPresenting&&panel.visible){const cm=renderer.xr.getCamera(camera);cm.getWorldPosition(P);cm.getWorldDirection(D);D.y=0;D.normalize();R2.crossVectors(D,UP);T2.copy(P).addScaledVector(D,1).addScaledVector(R2,-.45);T2.y=P.y+.05;panel.position.lerp(T2,Math.min(1,dt*2.5));panel.lookAt(P.x,panel.position.y,P.z)}
+ hands.forEach(h=>{if(h.joints&&!h.userData.d&&Object.keys(h.joints).length){for(const k in h.joints)h.joints[k].add(new THREE.Mesh(jg,jm));h.userData.d=1}});
+ renderer.render(scene,camera)});
+</script></body></html>
